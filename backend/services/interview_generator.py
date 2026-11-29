@@ -144,166 +144,259 @@ def _unique(items, count, single_focus=False):
 
 
 def _fallback_plan(resume_text, skill):
-    """Build a varied 20-question plan if Gemini is unavailable."""
-    text = str(resume_text or "").lower()
-    fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    seed = int(fingerprint[:8], 16)
-
-    technical = TECHNICAL_FALLBACKS.get(skill, TECHNICAL_FALLBACKS["Python"])
+    """Build a 20-question fallback with technical questions grounded in this resume."""
+    technical = _fallback_resume_technical(resume_text, skill)
+    if len(technical) < TECHNICAL_QUESTION_COUNT:
+        extra = TECHNICAL_FALLBACKS.get(skill, TECHNICAL_FALLBACKS["Python"])
+        technical = _unique(technical + extra, TECHNICAL_QUESTION_COUNT)
     programming = PROGRAMMING_FALLBACKS.get(skill, PROGRAMMING_FALLBACKS["Python"])
+    aptitude = APTITUDE_FALLBACKS
+    seed = int(hashlib.sha256(str(resume_text or "").encode("utf-8")).hexdigest()[:8], 16)
+    programming = programming[seed % len(programming):] + programming[:seed % len(programming)]
+    aptitude = aptitude[(seed // 13) % len(aptitude):] + aptitude[:(seed // 13) % len(aptitude)]
+    return (_unique(technical, TECHNICAL_QUESTION_COUNT)
+            + _unique(programming, PROGRAMMING_QUESTION_COUNT)
+            + _unique(aptitude, APTITUDE_QUESTION_COUNT))[:QUESTION_COUNT]
 
-    tech_offset = seed % len(technical)
-    prog_offset = (seed // 17) % len(programming)
-    apt_offset = (seed // 31) % len(APTITUDE_FALLBACKS)
 
-    technical_rotated = technical[tech_offset:] + technical[:tech_offset]
-    programming_rotated = programming[prog_offset:] + programming[:prog_offset]
-    aptitude_rotated = APTITUDE_FALLBACKS[apt_offset:] + APTITUDE_FALLBACKS[:apt_offset]
+def _gemini_client():
+    """Create a bounded Gemini client; never log secrets."""
+    if not GEMINI_API_KEY:
+        return None
+    timeout_ms = int(os.getenv("GEMINI_QUESTION_TIMEOUT_MS", "15000"))
+    timeout_ms = max(3000, min(timeout_ms, 60000))
+    retries = int(os.getenv("GEMINI_HTTP_RETRY_ATTEMPTS", "1"))
+    retries = max(1, min(retries, 2))
+    return genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(
+            timeout=timeout_ms,
+            retry_options=types.HttpRetryOptions(
+                attempts=retries,
+                initial_delay=0.3,
+                max_delay=1.5,
+                jitter=0.1,
+            ),
+        ),
+    )
 
-    # Add a small resume-specific signal to fallback programming selection
-    # without inventing facts about the candidate.
-    technology_hints = [
-        term for term in (
-            "fastapi", "django", "flask", "react", "node.js", "mongodb",
-            "postgresql", "mysql", "sql", "docker", "machine learning",
-            "artificial intelligence"
-        )
-        if term in text
+
+def _resume_facts(resume_text: str):
+    """Extract only literal facts present in the supplied resume text."""
+    text = str(resume_text or "")
+    lower = text.lower()
+    known = [
+        "Python", "Java", "JavaScript", "TypeScript", "C++", "C#", "C",
+        "React", "Node.js", "Express", "FastAPI", "Django", "Flask",
+        "HTML", "CSS", "SQL", "PostgreSQL", "MySQL", "MongoDB", "SQLite",
+        "SQLAlchemy", "Docker", "AWS", "Git", "GitHub", "Pandas", "NumPy",
+        "TensorFlow", "PyTorch", "Machine Learning", "Deep Learning",
+        "Artificial Intelligence", "REST APIs"
     ]
+    skills = [item for item in known if item.lower() in lower]
 
-    programming_result = programming_rotated[:PROGRAMMING_QUESTION_COUNT]
+    lines = [re.sub(r"\s+", " ", line).strip(" •\t-") for line in text.splitlines()]
+    headings = {"projects", "academic projects", "project", "experience", "work experience", "internship", "education", "skills", "technical skills", "certifications"}
+    projects = []
+    in_projects = False
+    for line in lines:
+        norm = line.lower().strip().rstrip(":")
+        if norm in headings:
+            in_projects = norm in {"projects", "academic projects", "project"}
+            continue
+        if in_projects and 3 <= len(line) <= 100 and not line.endswith((".", ";")):
+            if not re.search(r"\b(developed|built|created|implemented|designed|using|worked|responsible)\b", line, re.I):
+                if line.lower() not in {x.lower() for x in projects}:
+                    projects.append(line)
+        if len(projects) >= 6:
+            break
 
-    if technology_hints:
-        hint = technology_hints[seed % len(technology_hints)]
-        programming_result[-1] = (
-            f"Your resume mentions {hint}. Describe one moderate programming "
-            f"problem where knowledge of {hint} would help you design a solution."
-        )
+    # Keep concise, literal snippets for model grounding.
+    snippets = []
+    for line in lines:
+        if len(line) >= 35 and re.search(r"\b(developed|built|created|implemented|designed|integrated|optimized|deployed|trained|analyzed)\b", line, re.I):
+            snippets.append(line[:260])
+        if len(snippets) >= 8:
+            break
+    return {"skills": skills[:20], "projects": projects[:6], "evidence": snippets[:8]}
 
-    return (
-        _unique(technical_rotated, TECHNICAL_QUESTION_COUNT)
-        + _unique(programming_result, PROGRAMMING_QUESTION_COUNT)
-        + _unique(aptitude_rotated, APTITUDE_QUESTION_COUNT)
-    )[:QUESTION_COUNT]
 
+def _fallback_resume_technical(resume_text: str, skill: str):
+    """Produce questions from the resume's actual named skills/projects, not just a skill bank."""
+    facts = _resume_facts(resume_text)
+    skills = facts["skills"] or [skill]
+    projects = facts["projects"]
+    evidence = facts["evidence"]
+    questions = []
+
+    for project in projects:
+        questions.extend([
+            f"What specific problem does the project '{project}' solve?",
+            f"What was the most technically challenging part of '{project}'?",
+            f"How would you test the main workflow in '{project}'?",
+        ])
+    for tech in skills:
+        questions.extend([
+            f"How have you applied {tech} in your practical work or projects?",
+            f"What design decision would you make when using {tech} in a real application?",
+            f"What common failure or limitation should a developer consider when using {tech}?",
+        ])
+    for snippet in evidence:
+        # Ask about a literal achievement/activity statement without assuming ownership beyond the resume text.
+        short = snippet[:110].rstrip(" .")
+        questions.append(f"Your resume states: '{short}'. How was this implemented and verified?")
+
+    if not questions:
+        questions = TECHNICAL_FALLBACKS.get(skill, TECHNICAL_FALLBACKS["Python"])
+    # Stable rotation creates ordering variety; content is still resume-grounded.
+    fingerprint = hashlib.sha256((resume_text or "").encode("utf-8")).hexdigest()
+    offset = int(fingerprint[:8], 16) % max(1, len(questions))
+    questions = questions[offset:] + questions[:offset]
+    return _unique(questions, TECHNICAL_QUESTION_COUNT)
+
+
+def generate_adaptive_question(
+    resume_text: str,
+    skill: str,
+    history: list,
+    section: str,
+    difficulty: str,
+    asked_questions: list,
+):
+    """Generate the next question using resume facts and the candidate's actual answer history."""
+    section = section if section in {"technical", "programming", "aptitude"} else "technical"
+    difficulty = difficulty if difficulty in {"easier", "same", "harder"} else "same"
+    history = history if isinstance(history, list) else []
+    asked = {str(q).strip().lower() for q in (asked_questions or []) if q}
+    facts = _resume_facts(resume_text)
+
+    if GEMINI_API_KEY:
+        try:
+            client = _gemini_client()
+            prompt = f"""You are conducting a live adaptive technical mock interview for INTERVIA.
+Generate exactly ONE next interview question. It must depend on the candidate's resume AND their previous answers, not a static question bank.
+
+SECTION: {section}
+DIFFICULTY: {difficulty} (easier = clarify fundamentals; same = probe a gap at similar level; harder = deeper trade-off/design/edge case)
+PRIMARY SKILL: {skill}
+RESUME FACTS (only these may be treated as facts):
+{json.dumps(facts, ensure_ascii=False)}
+RESUME EXCERPT:
+{str(resume_text or '')[:10000]}
+RECENT INTERVIEW HISTORY (oldest to newest):
+{json.dumps(history[-6:], ensure_ascii=False)}
+ALREADY ASKED (do not repeat or paraphrase):
+{json.dumps(list(asked)[:30], ensure_ascii=False)}
+
+Rules:
+- Technical section: ask a focused question about an actual project, skill, implementation choice or evidence in the resume. If the latest answer is weak, clarify the missing foundational idea. If strong, ask a deeper follow-up tied to the same topic or a different resume fact.
+- Programming section: ask a distinct practical coding/algorithm problem using the candidate's strongest listed language; vary the problem, not just wording.
+- Aptitude section: ask a distinct moderate logical/numerical reasoning problem; do not make it resume-dependent.
+- Ask one question only, no preamble, no answer, no hints, no multi-part compound question.
+- Never invent a project, employer, achievement, technology or responsibility.
+Return only JSON: {{"question":"..."}}.
+"""
+            response = client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.8,
+                    max_output_tokens=180,
+                ),
+            )
+            data = json.loads((response.text or "").strip())
+            question = str(data.get("question", "")).strip() if isinstance(data, dict) else ""
+            if question and question.count("?") >= 1 and question.lower() not in asked:
+                return question
+        except Exception as exc:
+            print(f"WARNING: Adaptive question generation failed ({type(exc).__name__}); using contextual fallback.")
+
+    # Contextual fallback remains category-aware and avoids repeats.
+    if section == "technical":
+        candidates = _fallback_resume_technical(resume_text, skill)
+        if difficulty == "harder":
+            candidates = [
+                f"What trade-off would you consider when scaling or extending this resume-listed work: {facts['projects'][0] if facts['projects'] else skill}?",
+                f"How would you diagnose a production issue involving {facts['skills'][0] if facts['skills'] else skill}?",
+            ] + candidates
+        elif difficulty == "easier":
+            candidates = [
+                f"In simple terms, what problem does {facts['projects'][0] if facts['projects'] else 'one project on your resume'} solve?",
+                f"What is the main purpose of {facts['skills'][0] if facts['skills'] else skill} in application development?",
+            ] + candidates
+    elif section == "programming":
+        candidates = PROGRAMMING_FALLBACKS.get(skill, PROGRAMMING_FALLBACKS["Python"])
+    else:
+        candidates = APTITUDE_FALLBACKS
+
+    for candidate in candidates:
+        if candidate.strip().lower() not in asked:
+            return candidate
+    # Last-resort novel question grounded in available facts.
+    if section == "technical":
+        subject = facts["projects"][0] if facts["projects"] else (facts["skills"][0] if facts["skills"] else skill)
+        return f"What would you improve first about {subject}, and what evidence would show the improvement worked?"
+    return f"Explain a different practical approach to solving a {section} problem, including the key steps."
 
 def generate_resume_questions(resume_text: str, skill: str):
-    """
-    Generate one complete 20-question interview plan for one resume.
-
-    Returns:
-      12 moderate resume-specific technical questions,
-      4 moderate programming/problem-solving questions,
-      4 moderate aptitude/logical questions.
-    """
+    """Generate a 20-question resume-grounded plan; use factual fallback on provider failure."""
     resume_text = str(resume_text or "").strip()
-
     if not resume_text:
         return _fallback_plan(resume_text, skill)
-
     if not GEMINI_API_KEY:
-        print("WARNING: GEMINI_API_KEY was not found. Using resume-aware fallback questions.")
+        print("WARNING: GEMINI_API_KEY missing; using resume-grounded fallback questions.")
         return _fallback_plan(resume_text, skill)
 
-    prompt = f"""
-You are the AI interviewer for INTERVIA.
+    facts = _resume_facts(resume_text)
+    prompt = f"""You are INTERVIA's technical interviewer. Create a fresh interview for THIS candidate only.
+Return exactly 20 distinct questions in JSON with keys technical (12), programming (4), aptitude (4).
 
-Create ONE complete 20-question mock interview from the candidate resume below.
-
-INTERVIEW STRUCTURE
-1. Questions 1-12: resume-specific technical questions.
-2. Questions 13-16: programming/problem-solving questions.
-3. Questions 17-20: aptitude/logical-reasoning questions.
-
-DIFFICULTY
-- All 20 questions must be MODERATE difficulty.
-- Do not make them trivial.
-- Do not make them advanced interview questions.
-- Assume the candidate is a student or early-career developer.
-
-QUESTIONS 1-12 RULES
-- Every question must be directly grounded in the resume.
-- Ask about technologies, projects, internships, coursework, tools, or experience actually present in the resume.
-- Ask ONE main question per item.
-- Do NOT combine two or more questions with "and".
-- Do NOT ask a question containing multiple requests.
-- Prefer clear questions such as: "How did you use X in your project?"
-- Avoid vague questions.
-- Do not invent technologies, employers, projects, achievements, or responsibilities.
-- Cover different parts of the resume rather than repeating the same project.
-
-QUESTIONS 13-16 RULES
-- Exactly 4 programming/problem-solving questions.
-- Keep them moderate and suitable for the candidate's technical background.
-- Prefer the candidate's strongest programming language or technologies from the resume.
-- Make the four problems different from each other.
-- Do not repeat common questions unnecessarily.
-
-QUESTIONS 17-20 RULES
-- Exactly 4 aptitude/logical-reasoning questions.
-- Moderate difficulty.
-- Vary the topics: percentages, ratios, speed/work, probability, number series, logical reasoning, etc.
-- Do not depend on resume facts.
-- Do not repeat questions.
-
-IMPORTANT
-Return ONLY valid JSON in this exact shape:
-{{
-  "technical": ["12 questions"],
-  "programming": ["4 questions"],
-  "aptitude": ["4 questions"]
-}}
-
-Candidate primary skill: {skill}
-
-Candidate resume:
+CANDIDATE PRIMARY SKILL: {skill}
+EXTRACTED RESUME FACTS: {json.dumps(facts, ensure_ascii=False)}
+FULL RESUME TEXT:
 ---
 {resume_text[:18000]}
 ---
+
+TECHNICAL 1-12:
+- Each question must be traceable to a specific fact in this resume: a named project, technology, work/internship item, implementation detail or achievement.
+- Spread questions across multiple projects/skills when available. Do not ask twelve generic questions about the primary language.
+- Never invent facts or imply the candidate used a technology in a particular project unless the resume says so.
+- Ask one clear, focused question per item. No multi-part questions.
+PROGRAMMING 13-16:
+- Four different moderate coding/problem-solving tasks suitable for the candidate's listed programming language.
+- Do not repeat common task types; make each problem meaningfully different.
+APTITUDE 17-20:
+- Four different moderate logical/numerical reasoning questions.
+- Use distinct topics and values.
+GLOBAL:
+- Questions must be specific and not paraphrases of each other.
+- Return only valid JSON. Do not include answers, explanations, markdown or comments.
 """
-
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-
+        client = _gemini_client()
         response = client.models.generate_content(
             model=GEMINI_MODEL,
             contents=prompt,
             config=types.GenerateContentConfig(
-                temperature=0.7,
+                temperature=0.85,
                 response_mime_type="application/json",
+                max_output_tokens=2200,
             ),
         )
-
         raw = (response.text or "").strip()
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE).strip()
         data = json.loads(raw)
-
-        technical = _unique(
-            data.get("technical", []) if isinstance(data, dict) else [],
-            TECHNICAL_QUESTION_COUNT,
-            single_focus=True,
-        )
-        programming = _unique(
-            data.get("programming", []) if isinstance(data, dict) else [],
-            PROGRAMMING_QUESTION_COUNT,
-        )
-        aptitude = _unique(
-            data.get("aptitude", []) if isinstance(data, dict) else [],
-            APTITUDE_QUESTION_COUNT,
-        )
-
-        if (
-            len(technical) == TECHNICAL_QUESTION_COUNT
-            and len(programming) == PROGRAMMING_QUESTION_COUNT
-            and len(aptitude) == APTITUDE_QUESTION_COUNT
-        ):
+        technical = _unique(data.get("technical", []), TECHNICAL_QUESTION_COUNT, single_focus=True)
+        programming = _unique(data.get("programming", []), PROGRAMMING_QUESTION_COUNT)
+        aptitude = _unique(data.get("aptitude", []), APTITUDE_QUESTION_COUNT)
+        if len(technical) == 12 and len(programming) == 4 and len(aptitude) == 4:
             plan = technical + programming + aptitude
-            print("Gemini generated 20 resume-personalized interview questions.")
+            print("Gemini generated a candidate-specific 20-question interview plan.")
             return plan
-
-        print("WARNING: Gemini returned an incomplete question plan. Using resume-aware fallback questions.")
-
+        print("WARNING: Gemini returned an incomplete/invalid question plan; using resume-grounded fallback.")
     except Exception as exc:
-        print(f"WARNING: Gemini question generation failed: {exc}")
-        print("Using resume-aware fallback questions.")
-
+        print(f"WARNING: Resume question generation failed ({type(exc).__name__}); using resume-grounded fallback.")
     return _fallback_plan(resume_text, skill)

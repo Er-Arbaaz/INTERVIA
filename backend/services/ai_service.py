@@ -386,8 +386,20 @@ def is_answer_related(question: str, answer: str) -> bool:
 
     answer_words = get_meaningful_words(answer)
 
-    if not question_words or not answer_words:
-
+    if not question_words and not (
+        "%" in question
+        or any(
+            cue in normalize_text(question)
+            for cue in (
+                "average", "percentage", "percent", "increase",
+                "increased", "increases", "calculate", "sum",
+                "total", "subtract", "multiply", "divide",
+                "profit", "selling price", "ratio", "probability",
+                "speed", "distance", "workers", "days",
+                "series", "sequence", "angle"
+            )
+        )
+    ):
         return False
 
     # Direct meaningful-word overlap.
@@ -428,8 +440,51 @@ def is_answer_related(question: str, answer: str) -> bool:
     normalized_answer = normalize_text(answer)
     if any(cue in normalized_answer for cue in solution_cues):
         return True
+    # Accept numerical answers for arithmetic and aptitude questions.
+    arithmetic_question_cues = (
+        "average", "percentage", "percent", "increase",
+        "increased", "increases", "calculate", "sum",
+        "total", "subtract", "multiply", "divide",
+        "profit", "selling price", "ratio", "probability",
+        "speed", "distance", "workers", "days",
+        "series", "sequence", "angle"
+    )
+
+    normalized_question = normalize_text(question)
+
+    has_arithmetic_context = (
+        "%" in question
+        or "percent" in normalized_question
+        or any(
+            cue in normalized_question
+            for cue in arithmetic_question_cues
+        )
+    )
+
+    has_numeric_calculation = bool(
+        re.search(
+            r"\d+(?:\.\d+)?\s*[+\-*/=]\s*\d+(?:\.\d+)?",
+            answer
+        )
+    )
+
+    numeric_value_pattern = (
+        r"\s*(?:[₹$€£]\s*)?[-+]?\d[\d,]*(?:\.\d+)?\s*%?"
+        r"(?:\s*(?:,|and|&)\s*(?:[₹$€£]\s*)?"
+        r"[-+]?\d[\d,]*(?:\.\d+)?\s*%?)*\s*"
+    )
+
+    has_numeric_only_answer = bool(
+        re.fullmatch(numeric_value_pattern, answer, re.IGNORECASE)
+    )
+
+    if has_arithmetic_context and (
+        has_numeric_calculation or has_numeric_only_answer
+    ):
+        return True
 
     return False
+
 
 # ============================================================
 
@@ -1236,111 +1291,395 @@ def evaluate_answer_rules(question: str, answer: str):
                 "The answer does not correctly explain == versus ===."
 
             )
-
     # ========================================================
-
     # PROGRAMMING / APTITUDE / UNKNOWN QUESTIONS
     # ========================================================
 
     else:
-        # Deterministic fallback rubric. Without a model or trusted answer key,
-        # factual correctness cannot always be proven; math/programming answers
-        # nevertheless receive task-specific credit rather than keyword-only scoring.
-        # Keep punctuation for notation such as O(log n), which normalization
-        # otherwise strips into a different form.
+        # Conservative deterministic fallback.
+        # Relevance alone is not proof of correctness.
         lower = cleaned_answer.lower()
+
         meaningful_question_words = get_meaningful_words(question)
         meaningful_answer_words = get_meaningful_words(cleaned_answer)
-        overlap = len(meaningful_question_words.intersection(meaningful_answer_words))
+
+        overlap = len(
+            meaningful_question_words.intersection(meaningful_answer_words)
+        )
         coverage = overlap / max(1, len(meaningful_question_words))
 
         reasoning_markers = (
-            "because", "therefore", "so that", "this means", "first", "then",
-            "step", "calculate", "subtract", "multiply", "divide", "compare",
-            "condition", "loop", "iterate", "return", "output", "result",
-            "time complexity", "space complexity", "big o", "o(n)", "o(1)",
-            "o(log n)", "o(n log n)", "edge case", "boundary", "sorted",
-            "midpoint", "binary search"
+            "because", "therefore", "this means", "first", "then",
+            "step", "calculate", "subtract", "multiply", "divide",
+            "compare", "condition", "loop", "iterate", "return",
+            "time complexity", "space complexity", "big o",
+            "o(n)", "o(1)", "o(log n)", "o(n log n)",
+            "edge case", "boundary", "sorted", "midpoint"
         )
-        example_markers = ("for example", "e.g.", "example:", "suppose", "input", "output")
-        reasoning_count = sum(1 for marker in reasoning_markers if marker in lower)
-        has_example = any(marker in lower for marker in example_markers)
+
+        reasoning_count = sum(
+            1 for marker in reasoning_markers if marker in lower
+        )
         is_programming = any(term in question_lower for term in (
-            "code", "program", "algorithm", "function", "array", "string",
-            "loop", "complexity", "debug", "write a", "implement", "output", "find an item"
-        ))
-        is_aptitude = any(term in question_lower for term in (
-            "probability", "percentage", "ratio", "average", "speed", "distance",
-            "work", "time", "sequence", "series", "logical", "reasoning", "how many",
-            "calculate", "sum of", "divisible"
+            "write code", "write a program", "implement",
+            "debug", "algorithm", "time complexity",
+            "space complexity", "binary search",
+            "linear search", "sort an array",
+            "reverse a string", "find an item"
         ))
 
-        # Verify common arithmetic forms without depending on word overlap.
-        question_numbers = [float(x) for x in re.findall(r"(?<![A-Za-z])\d+(?:\.\d+)?", question)]
-        answer_numbers = [float(x) for x in re.findall(r"(?<![A-Za-z])\d+(?:\.\d+)?", cleaned_answer)]
+        is_aptitude = (
+            "%" in question
+            or any(term in question_lower for term in (
+                "probability", "percentage", "percent", "ratio",
+                "average", "speed", "distance", "work", "time",
+                "sequence", "series", "logical", "reasoning",
+                "how many", "calculate", "sum of", "divisible",
+                "profit", "selling price"
+            ))
+        )
+
+        # Verify selected arithmetic patterns using signed numbers.
+        question_numbers = [
+            float(x.replace(",", ""))
+            for x in re.findall(
+                r"(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?",
+                question
+            )
+        ]
+
+        answer_numbers = [
+            float(x.replace(",", ""))
+            for x in re.findall(
+                r"(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?",
+                cleaned_answer
+            )
+        ]
+
         arithmetic_verified = False
+        expected = None
+
         if is_aptitude and question_numbers and answer_numbers:
             q = question_lower
-            expected = None
-            if "average" in q and len(question_numbers) >= 2:
-                expected = sum(question_numbers) / len(question_numbers)
-            elif ("sum" in q or "add" in q) and len(question_numbers) >= 2:
-                expected = sum(question_numbers)
-            elif "percentage" in q and len(question_numbers) >= 2:
-                expected = question_numbers[0] * question_numbers[1] / 100
-            if expected is not None:
-                arithmetic_verified = any(abs(n - expected) < 1e-6 for n in answer_numbers)
 
-        if arithmetic_verified:
-            score = 9 if reasoning_count >= 1 else 8
-            strengths.append("The numerical result matches the calculation implied by the question.")
-            if reasoning_count >= 1:
-                strengths.append("The answer shows the calculation method, not just a result.")
+            if (
+                any(term in q for term in ("increased by", "increases by", "increase by"))
+                and any(term in q for term in ("decreased by", "decreases by", "decrease by"))
+                and len(question_numbers) >= 2
+            ):
+                increase, decrease = question_numbers[:2]
+                expected = (
+                    (1 + increase / 100)
+                    * (1 - decrease / 100)
+                    - 1
+                ) * 100
+
+            elif (
+                "profit" in q
+                and len(question_numbers) >= 2
+                and ("cost" in q or "selling price" in q)
+            ):
+                cost, profit = question_numbers[:2]
+                expected = cost * (1 + profit / 100)
+
+            elif "what percentage" in q and len(question_numbers) >= 2:
+                expected = (
+                    question_numbers[0] / question_numbers[1]
+                ) * 100 if question_numbers[1] != 0 else None
+
+            elif (
+                "of a number" in q
+                and len(question_numbers) >= 2
+                and question_numbers[0] != 0
+            ):
+                expected = (
+                    question_numbers[1] / (question_numbers[0] / 100)
+                )
+
+            elif (
+                "percentage increase" in q
+                or "percent increase" in q
+                or "increases from" in q
+                or "increased from" in q
+            ) and len(question_numbers) >= 2 and question_numbers[0] != 0:
+                expected = (
+                    (question_numbers[-1] - question_numbers[0])
+                    / question_numbers[0]
+                ) * 100
+
+            elif "%" in question and " of " in q and len(question_numbers) >= 2:
+                expected = (
+                    question_numbers[0] * question_numbers[1] / 100
+                )
+
+            elif "average" in q and len(question_numbers) >= 2:
+                expected = sum(question_numbers) / len(question_numbers)
+
+            elif (
+                ("sum" in q or "add" in q)
+                and len(question_numbers) >= 2
+            ):
+                expected = sum(question_numbers)
+
+            if expected is not None:
+                actual = answer_numbers[-1]
+                tolerance = max(1e-6, abs(expected) * 1e-6)
+                arithmetic_verified = abs(actual - expected) <= tolerance
+
+        # Verified arithmetic answers receive higher scores.
+        if is_aptitude and arithmetic_verified:
+            has_calculation_steps = bool(
+                re.search(r"[=/*+]", cleaned_answer)
+            )
+
+            score = 9 if (
+                reasoning_count >= 1 or has_calculation_steps
+            ) else 8
+
+            strengths.append(
+                "The numerical result matches the calculation pattern detected in the question."
+            )
+
+            if reasoning_count >= 1 or has_calculation_steps:
+                strengths.append(
+                    "The response includes calculation or reasoning steps."
+                )
             else:
-                weaknesses.append("Briefly show the calculation steps so the result can be verified.")
-        elif is_programming and any(term in lower for term in (
-            "binary search", "linear search", "hash map", "hash table", "two pointer", "two-pointer"
-        )):
-            score = 7
-            strengths.append("The answer identifies a plausible algorithmic approach.")
-            if any(term in lower for term in ("o(log n)", "o(n)", "o(1)", "o(n log n)")):
-                score += 1
-                strengths.append("Time complexity is addressed.")
+                weaknesses.append(
+                    "Show the calculation steps so the result can be verified."
+                )
+
+        elif is_aptitude and expected is not None:
+            score = 1
+            weaknesses.append(
+                "The numerical answer does not match the expected calculation."
+            )
+
+        # Programming: algorithm names alone earn no high score.
+        # ----------------------------------------------------
+
+        elif (
+            "index" in question_lower
+            and any(term in question_lower for term in (
+                "database", "query", "performance"
+            ))
+        ):
+            has_lookup = any(term in lower for term in (
+                "locate rows", "find rows", "retrieve rows",
+                "locate records", "find records"
+            ))
+
+            avoids_scan = any(term in lower for term in (
+                "without scanning", "full table scan",
+                "scan the entire table", "avoid a full scan"
+            ))
+
+            improves_reads = any(term in lower for term in (
+                "read performance", "query performance",
+                "faster queries", "speed up queries"
+            ))
+
+            storage_tradeoff = any(term in lower for term in (
+                "extra storage", "additional storage",
+                "storage overhead", "space overhead"
+            ))
+
+            write_tradeoff = any(term in lower for term in (
+                "inserts", "updates", "write performance",
+                "insert and update", "write operations"
+            ))
+
+            evidence = [
+                has_lookup,
+                avoids_scan,
+                improves_reads,
+                storage_tradeoff,
+                write_tradeoff
+            ]
+
+            score = 3 + sum(evidence)
+
+            if has_lookup:
+                strengths.append(
+                    "Explains how an index helps locate database records."
+                )
+
+            if avoids_scan:
+                strengths.append(
+                    "Identifies how indexing can reduce full table scans."
+                )
+
+            if improves_reads:
+                strengths.append(
+                    "Addresses query or read performance."
+                )
+
+            if storage_tradeoff or write_tradeoff:
+                strengths.append(
+                    "Identifies an indexing trade-off."
+                )
+
+            if not storage_tradeoff:
+                weaknesses.append(
+                    "Mention the additional storage required by indexes."
+                )
+
+            if not write_tradeoff:
+                weaknesses.append(
+                    "Explain how indexes can affect insert and update operations."
+                )
+
+            score = min(score, 8)
+        elif "inheritance" in question_lower:
+            has_parent_child = (
+                "parent" in lower
+                and "child" in lower
+            )
+            has_reuse = any(term in lower for term in (
+                "reuse", "inherit", "extend"
+            ))
+            has_members = any(term in lower for term in (
+                "properties", "methods", "attributes"
+            ))
+
+            score = 3 + sum((
+                has_parent_child,
+                has_reuse,
+                has_members
+            ))
+
+            if has_parent_child and has_reuse:
+                strengths.append(
+                    "Correctly explains inheritance through parent-child relationships and reuse."
+                )
             else:
-                weaknesses.append("State the time complexity and explain the approach's assumptions.")
-            if "binary search" in lower and "sorted" not in lower:
-                weaknesses.append("Binary search requires the input array to be sorted.")
-        else:
-            # Keyword overlap is only a weak signal, not a correctness proof.
-            if overlap == 0:
-                score = 2 if reasoning_count else 1
-                weaknesses.append("The answer gives little evidence tied to the question's key concepts.")
-            elif coverage < 0.20:
+                weaknesses.append(
+                    "Explain the relationship between parent and child classes and what is inherited."
+                )
+        elif is_programming:
+            has_algorithm = any(term in lower for term in (
+                "binary search", "linear search", "hash map",
+                "hash table", "two pointer", "two-pointer"
+            ))
+
+            has_complexity = any(term in lower for term in (
+                "o(log n)", "o(n)", "o(1)", "o(n log n)",
+                "o(n^2)", "o(n^2)"
+            ))
+
+            has_method = any(term in lower for term in (
+                "iterate", "loop", "compare", "check",
+                "return", "insert", "remove", "traverse",
+                "divide", "midpoint"
+            ))
+
+            score = 2
+
+            if overlap > 0:
+                score = 3
+
+            if has_algorithm:
                 score = 4
-                weaknesses.append("Connect the explanation more directly to the key concept being asked about.")
-            elif coverage < 0.40:
-                score = 5
-                weaknesses.append("Some relevant points are present; add the key definition or missing steps.")
-            else:
-                score = 6
-                weaknesses.append("The answer is relevant, but factual correctness needs a trusted answer key or semantic model to verify fully.")
+                strengths.append(
+                    "The response identifies a recognizable algorithmic approach."
+                )
+
+            if has_method:
+                score += 1
+                strengths.append(
+                    "The response describes at least one implementation step."
+                )
+
+            if has_complexity:
+                score += 1
+                strengths.append(
+                    "Time or space complexity is addressed."
+                )
+
+            if reasoning_count >= 2:
+                score += 1
+
+            if (
+    "binary search" in lower
+    and "sorted" not in lower
+    and "sorted" not in question_lower
+):
+                score = min(score, 4)
+                weaknesses.append(
+                    "Binary search requires the input to be sorted."
+                )
+
+            if not has_algorithm and not has_method:
+                weaknesses.append(
+                    "Explain the algorithm step by step rather than only describing the intended result."
+                )
+
+            if not has_complexity:
+                weaknesses.append(
+                    "Include time complexity and important edge cases where relevant."
+                )
+
+            # Do not claim correctness without executing or verifying
+            # the proposed solution.
+            score = min(score, 6)
+
+        # ----------------------------------------------------
+        # Aptitude: reward reasoning, not just repeated numbers.
+        # ----------------------------------------------------
+
+        elif is_aptitude:
+            score = 1
+
+            if overlap > 0:
+                score = 3
+
+            if reasoning_count >= 1:
+                score += 1
 
             if reasoning_count >= 3:
-                score += 2
-                strengths.append("The response includes multiple reasoning or method cues.")
-            elif reasoning_count >= 1:
                 score += 1
-                strengths.append("The response explains at least part of its approach.")
-            if has_example:
+
+            weaknesses.append(
+                "Show the logical or mathematical steps and make the final result explicit."
+            )
+
+            if not arithmetic_verified:
+                weaknesses.append(
+                    "The fallback could not verify the numerical result."
+                )
+
+            score = min(score, 5)
+
+        # ----------------------------------------------------
+        # General technical / unknown questions.
+        # ----------------------------------------------------
+
+        else:
+            score = 1
+
+            if coverage >= 0.20:
+                score = 3
+
+            if coverage >= 0.40:
+                score = 4
+
+            if reasoning_count >= 2:
                 score += 1
-                strengths.append("An example or worked case is included.")
-            if is_aptitude and not arithmetic_verified:
-                weaknesses.append("Show the calculation or logical steps and make the final result explicit.")
-            if is_programming and not any(term in lower for term in ("complexity", "o(n)", "o(1)", "o(log n)", "o(n log n)")):
-                weaknesses.append("When relevant, state time complexity and mention important edge cases.")
+
+            if reasoning_count >= 4:
+                score += 1
+
+            weaknesses.append(
+                "Relevant keywords do not establish factual correctness; explain the core concept with accurate details."
+            )
+
+            score = min(score, 5)
 
         # Longer answers alone must not earn points.
         score = min(score, 9)
+
+    # ========================================================
+
 
     # FINAL SCORE SAFETY
 
@@ -1449,7 +1788,39 @@ def evaluate_answer_rules(question: str, answer: str):
 # OPTIONAL MODEL-BASED EVALUATION
 # ============================================================
 
-def evaluate_answer(question: str, answer: str):
+
+def _contextual_fallback_feedback(question: str, answer: str, base_feedback: str):
+    """Add answer-specific observations when Gemini is unavailable."""
+    q_terms = [w for w in get_meaningful_words(question) if len(w) > 3]
+    a_terms = get_meaningful_words(answer)
+    matched = [w for w in q_terms if w in a_terms]
+    missing = [w for w in q_terms if w not in a_terms]
+    excerpt = re.sub(r"\s+", " ", answer).strip()
+    excerpt = excerpt[:115] + ("…" if len(excerpt) > 115 else "")
+    if matched and missing:
+        detail = (
+            f" In your response, '{excerpt}' addresses {', '.join(matched[:3])}; "
+            f"make the explanation more complete by clarifying {', '.join(missing[:3])}."
+        )
+    elif matched:
+        detail = (
+            f" Your response specifically refers to {', '.join(matched[:4])}; "
+            "add a concrete example or explain the practical consequence to demonstrate depth."
+        )
+    else:
+        detail = (
+            f" Your response ('{excerpt}') does not clearly connect to the central terms in the question; "
+            "answer the requested concept directly and support it with a relevant example or steps."
+        )
+    return (base_feedback or "Review the core concept and explain your reasoning.").strip() + detail
+
+def evaluate_answer(
+    question: str,
+    answer: str,
+    resume_context: str = "",
+    interview_history: list | None = None,
+    question_category: str = "technical",
+):
     """Evaluate an interview answer with Gemini; use local rules as fallback.
 
     Environment variables:
@@ -1461,6 +1832,7 @@ def evaluate_answer(question: str, answer: str):
     """
     cleaned_question = (question or "").strip()
     cleaned_answer = (answer or "").strip()
+    interview_history = interview_history if isinstance(interview_history, list) else []
 
     # Keep clear non-answers deterministic and avoid unnecessary API calls.
     if not cleaned_answer or is_non_answer(cleaned_answer):
@@ -1468,7 +1840,12 @@ def evaluate_answer(question: str, answer: str):
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
-        return evaluate_answer_rules(cleaned_question, cleaned_answer)
+        fallback = evaluate_answer_rules(cleaned_question, cleaned_answer)
+        fallback["feedback"] = _contextual_fallback_feedback(
+            cleaned_question, cleaned_answer, fallback.get("feedback", "")
+        )
+        fallback["evaluation_source"] = "rules_fallback"
+        return fallback
 
     try:
         from google import genai
@@ -1503,6 +1880,15 @@ EVALUATION RULES:
 - Choose difficulty: harder for scores 8-10; same for scores 5-7; easier for scores 0-4.
 - Return exactly one JSON object with keys: score (integer 0-10), feedback (string), difficulty ("easier", "same", or "harder"). No markdown.
 
+QUESTION CATEGORY:
+{question_category}
+
+CANDIDATE RESUME CONTEXT (grounding only):
+{(resume_context or "Not provided")[:9000]}
+
+RECENT ANSWER HISTORY (for context and avoiding repetitive feedback):
+{json.dumps((interview_history or [])[-5:], ensure_ascii=False)}
+
 QUESTION:
 {cleaned_question}
 
@@ -1514,8 +1900,8 @@ CANDIDATE ANSWER:
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                temperature=0,
-                max_output_tokens=400,
+                temperature=0.2,
+                max_output_tokens=550,
             ),
         )
 
@@ -1539,25 +1925,40 @@ CANDIDATE ANSWER:
         if not feedback:
             feedback = "Your answer was scored, but detailed feedback was unavailable. Review the key concepts and explain your reasoning."
 
-        return {"score": score, "feedback": feedback, "difficulty": difficulty}
+        return {
+            "score": score,
+            "feedback": feedback,
+            "difficulty": difficulty,
+            "evaluation_source": "gemini",
+        }
 
     except Exception as exc:
-        # Do not expose API keys or provider errors to the candidate. Log only
-        # the exception type so backend logs can indicate a fallback occurred.
         import logging
-        logging.getLogger(__name__).warning(
-            "Gemini evaluation failed (%s); using local fallback evaluator.",
+
+        logger = logging.getLogger(__name__)
+
+        # Log diagnostic details without exposing candidate data or API keys.
+        error_message = str(exc).replace("\n", " ")[:500]
+
+        logger.exception(
+            "Gemini evaluation failed. Error type: %s | Details: %s",
             type(exc).__name__,
+            error_message,
         )
-        return evaluate_answer_rules(cleaned_question, cleaned_answer)
 
+        fallback = evaluate_answer_rules(cleaned_question, cleaned_answer)
 
+        fallback["feedback"] = _contextual_fallback_feedback(
+            cleaned_question,
+            cleaned_answer,
+            fallback.get("feedback", "")
+        )
+
+        fallback["evaluation_source"] = "rules_fallback"
+        return fallback
 # ============================================================
-
 # ADAPTIVE DIFFICULTY HELPER
-
 # ============================================================
-
 def get_adaptive_difficulty(score: float) -> str:
 
     """
