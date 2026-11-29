@@ -20,7 +20,10 @@ from models.candidate import Candidate
 
 from services.ai_service import evaluate_answer, get_adaptive_difficulty
 
-from services.interview_generator import generate_resume_questions
+from services.interview_generator import (
+    generate_resume_questions,
+    generate_adaptive_question,
+)
 
 
 
@@ -1162,7 +1165,7 @@ def start_interview(
 
         "interview_type": interview_type,
 
-        "adaptive_enabled": interview_type == "standard",
+        "adaptive_enabled": interview_type in {"standard", "resume_based"},
 
         "total_questions": (
     TOTAL_QUESTIONS
@@ -1513,6 +1516,33 @@ def submit_answer(
 
 
 
+    # Load candidate context once for both normal and timeout progression.
+    resume_record = (
+        db.query(Resume)
+        .filter(Resume.candidate_id == candidate_id)
+        .first()
+    )
+    resume_context = (getattr(resume_record, "extracted_text", "") or "")[:10000]
+    prior_rows = (
+        db.query(Interview)
+        .filter(
+            Interview.session_id == session_id,
+            Interview.candidate_id == candidate_id,
+        )
+        .order_by(Interview.id.asc())
+        .all()
+    )
+    interview_history = [
+        {
+            "question": row.question,
+            "answer": row.answer,
+            "score": row.score,
+            "feedback": row.feedback,
+        }
+        for row in prior_rows[-5:]
+    ]
+    evaluation = {}
+
     # ========================================================
 
     # EVALUATE ANSWER
@@ -1545,12 +1575,17 @@ def submit_answer(
         # The ORM session can open a fresh transaction for subsequent reads/writes.
         db.commit()
 
+        question_category = (
+            "technical" if answer_count < TECHNICAL_QUESTION_COUNT
+            else "programming" if answer_count < TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT
+            else "aptitude"
+        )
         evaluation = evaluate_answer(
-
             cleaned_question,
-
-            cleaned_answer
-
+            cleaned_answer,
+            resume_context=resume_context,
+            interview_history=interview_history,
+            question_category=question_category,
         )
 
 
@@ -1693,139 +1728,105 @@ def submit_answer(
 
 
 
+    next_question = None
+    next_question_category = None
+    new_answer_count = answer_count + 1
+
     if new_answer_count < TOTAL_QUESTIONS:
-
         if session.interview_type == "non_technical":
-
             next_question = get_non_technical_question_at_position(
-
-                new_answer_count,
-
-                answered_questions
-
+                new_answer_count, answered_questions
             )
-
-
-
-        elif session.interview_type == "standard":
-
-            if new_answer_count < TECHNICAL_QUESTION_COUNT:
-
-                next_question = get_next_adaptive_question(
-
-                    session.skill,
-
-                    difficulty,
-
-                    answered_questions
-
-                )
-
-
-
-            elif new_answer_count < (
-
-                TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT
-
-            ):
-
-                next_question = get_programming_question(
-
-                    session.skill,
-
-                    new_answer_count,
-
-                    answered_questions
-
-                )
-
-
-
-            else:
-
-                next_question = get_aptitude_question(
-
-                    new_answer_count,
-
-                    answered_questions
-
-                )
-
-
-
-        else:
-            # Resume-based interviews use the exact saved plan.
-            next_question = get_saved_question_at_position(
-                session.question_plan,
-                new_answer_count
-            )
-
-
-    # Safety fallback so the interview never gets stuck.
-
-    if new_answer_count < TOTAL_QUESTIONS and not next_question:
-
-        if session.interview_type == "non_technical":
-
-            next_question = get_non_technical_question_at_position(
-
-                new_answer_count,
-
-                answered_questions
-
-            )
-
-
+            next_question_category = "aptitude"
 
         elif session.interview_type == "resume_based":
-            next_question = get_saved_question_at_position(
-                session.question_plan,
-                new_answer_count
+            # Generate a fresh next question using the actual resume, latest answer,
+            # evaluation score/difficulty and previous interview turns.
+            resume_record = (
+                db.query(Resume)
+                .filter(Resume.candidate_id == candidate_id)
+                .first()
             )
+            resume_context = (getattr(resume_record, "extracted_text", "") or "")
+            history_for_next = list(interview_history) + [{
+                "question": cleaned_question,
+                "answer": cleaned_answer,
+                "score": score,
+                "feedback": feedback,
+            }]
+            if new_answer_count < TECHNICAL_QUESTION_COUNT:
+                next_question_category = "technical"
+            elif new_answer_count < TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT:
+                next_question_category = "programming"
+            else:
+                next_question_category = "aptitude"
 
-        elif new_answer_count < TECHNICAL_QUESTION_COUNT:
+            try:
+                next_question = generate_adaptive_question(
+                    resume_text=resume_context,
+                    skill=session.skill,
+                    history=history_for_next,
+                    section=next_question_category,
+                    difficulty=difficulty,
+                    asked_questions=answered_questions,
+                )
+            except Exception as exc:
+                print(
+                    f"WARNING: Adaptive question generation failed "
+                    f"({type(exc).__name__}); using saved question."
+                )
+                next_question = None
 
-            next_question = get_next_adaptive_question(
+            if not next_question or not str(next_question).strip():
+                next_question = get_saved_question_at_position(
+                    session.question_plan,
+                    new_answer_count,
+                )
 
-                session.skill,
+            if next_question:
+                next_question = str(next_question).strip()
+            # Persist the generated question in this session's JSON plan so
+            # results/history remain consistent and a retry cannot change it.
+            plan = list(session.question_plan or [])
+            while len(plan) <= new_answer_count:
+                plan.append("")
+            plan[new_answer_count] = next_question
+            session.question_plan = plan
 
-                "same",
+        elif session.interview_type == "standard":
+            if new_answer_count < TECHNICAL_QUESTION_COUNT:
+                next_question_category = "technical"
+                next_question = get_next_adaptive_question(
+                    session.skill, difficulty, answered_questions
+                )
+            elif new_answer_count < TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT:
+                next_question_category = "programming"
+                next_question = get_programming_question(
+                    session.skill, new_answer_count, answered_questions
+                )
+            else:
+                next_question_category = "aptitude"
+                next_question = get_aptitude_question(
+                    new_answer_count, answered_questions
+                )
 
-                answered_questions
-
-            )
-
-
-
-        elif new_answer_count < (
-
-            TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT
-
-        ):
-
-            next_question = get_programming_question(
-
-                session.skill,
-
-                new_answer_count,
-
-                answered_questions
-
-            )
-
-
-
-        else:
-
-            next_question = get_aptitude_question(
-
-                new_answer_count,
-
-                answered_questions
-
-            )
-
-
+        if not next_question and session.interview_type != "resume_based":
+            # Retain a safe deterministic path if a question bank is exhausted.
+            if new_answer_count < TECHNICAL_QUESTION_COUNT:
+                next_question = get_next_adaptive_question(
+                    session.skill, "same", answered_questions
+                )
+                next_question_category = "technical"
+            elif new_answer_count < TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT:
+                next_question = get_programming_question(
+                    session.skill, new_answer_count, answered_questions
+                )
+                next_question_category = "programming"
+            else:
+                next_question = get_aptitude_question(
+                    new_answer_count, answered_questions
+                )
+                next_question_category = "aptitude"
 
     # ========================================================
 
@@ -1934,9 +1935,13 @@ def submit_answer(
 
         "difficulty": difficulty,
 
+        "evaluation_source": evaluation.get("evaluation_source", "rules_fallback") if not question_was_timed_out else "timeout",
+
         "next_question": next_question,
 
-        "adaptive_enabled": session.interview_type == "standard",
+        "next_question_category": next_question_category,
+
+        "adaptive_enabled": session.interview_type in {"standard", "resume_based"},
 
         "answers_submitted": new_answer_count,
 
