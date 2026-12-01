@@ -2,6 +2,7 @@ import os
 import json
 import re
 import hashlib
+import random
 
 from difflib import SequenceMatcher
 from dotenv import load_dotenv
@@ -68,53 +69,171 @@ TECHNICAL_FALLBACKS = {
     ],
 }
 
-PROGRAMMING_FALLBACKS = {
+PROGRAMMING_TASKS = {
     "Python": [
-        "Given a Python list of integers, how would you find the first value that appears only once?",
-        "How would you check whether a string is a palindrome in Python?",
-        "Given a Python list, how would you remove duplicates while keeping the original order?",
-        "How would you find the second-largest distinct number in a Python list?",
-        "How would you count the frequency of each word in a Python sentence?",
-        "How would you merge two sorted Python lists into one sorted list?",
-        "How would you find the common elements between two Python lists?",
-        "How would you reverse a string in Python without using a built-in reverse method?",
+        "Given a list of integers, find the longest consecutive sequence.",
+        "Given a list of intervals, merge all overlapping intervals.",
+        "Given a string, find the first non-repeating character.",
+        "Given a matrix, rotate it 90 degrees clockwise.",
+        "Given a list of numbers and a target, find all unique pairs that sum to the target.",
+        "Implement a queue using two stacks.",
+        "Given a nested list, flatten it without using a library helper.",
+        "Find the maximum sum of a contiguous subarray.",
+        "Given a list of meeting time intervals, determine whether a person can attend all meetings.",
+        "Find the length of the longest substring without repeating characters.",
     ],
     "Java": [
-        "Given a Java array of integers, how would you find the first value that appears only once?",
-        "How would you check whether a string is a palindrome in Java?",
-        "Given a Java list, how would you remove duplicates while keeping the original order?",
-        "How would you find the second-largest distinct number in a Java array?",
-        "How would you count the frequency of each word in a Java sentence?",
-        "How would you merge two sorted Java arrays into one sorted array?",
-        "How would you find common elements between two Java lists?",
-        "How would you reverse a string in Java without using a built-in reverse method?",
+        "Given a list of integers, find the longest consecutive sequence using Java collections.",
+        "Given a list of intervals, merge all overlapping intervals.",
+        "Given a string, find the first non-repeating character using a map.",
+        "Implement a queue using two stacks.",
+        "Given a list of numbers and a target, find all unique pairs that sum to the target.",
+        "Find the maximum sum of a contiguous subarray.",
+        "Given a matrix, rotate it 90 degrees clockwise.",
+        "Group a list of words into anagram groups.",
+        "Given meeting time intervals, determine whether any intervals overlap.",
+        "Find the longest substring without repeating characters.",
     ],
     "JavaScript": [
-        "Given a JavaScript array of numbers, how would you find the first value that appears only once?",
-        "How would you check whether a string is a palindrome in JavaScript?",
-        "Given a JavaScript array, how would you remove duplicates while keeping the original order?",
-        "How would you find the second-largest distinct number in a JavaScript array?",
-        "How would you count the frequency of each word in a JavaScript sentence?",
-        "How would you merge two sorted JavaScript arrays into one sorted array?",
-        "How would you find common elements between two JavaScript arrays?",
-        "How would you reverse a string in JavaScript without using reverse()?",
+        "Given an array of integers, find the longest consecutive sequence.",
+        "Given an array of intervals, merge all overlapping intervals.",
+        "Given a string, find the first non-repeating character.",
+        "Given an array of numbers and a target, find all unique pairs that sum to the target.",
+        "Implement a queue using two stacks.",
+        "Given a matrix, rotate it 90 degrees clockwise.",
+        "Find the maximum sum of a contiguous subarray.",
+        "Group an array of words into anagram groups.",
+        "Find the longest substring without repeating characters.",
+        "Given meeting time intervals, determine whether a person can attend all meetings.",
+    ],
+    "TypeScript": [
+        "Given an array of integers, find the longest consecutive sequence using TypeScript types.",
+        "Given a list of intervals, merge all overlapping intervals.",
+        "Create a typed function that groups words into anagram groups.",
+        "Implement a generic queue using two stacks.",
+        "Given a string, find the first non-repeating character.",
+        "Find the maximum sum of a contiguous subarray.",
+        "Given a matrix, rotate it 90 degrees clockwise.",
+        "Given a list of numbers and a target, find all unique pairs that sum to the target.",
+        "Find the longest substring without repeating characters.",
+        "Given meeting time intervals, determine whether a person can attend all meetings.",
+    ],
+    "C": [
+        "Given an integer array, find the maximum sum of a contiguous subarray.",
+        "Reverse a singly linked list iteratively.",
+        "Given an array, find the missing number from a sequence of consecutive integers.",
+        "Implement a stack using an array.",
+        "Given a string, determine whether its brackets are balanced.",
+        "Merge two sorted arrays into one sorted array.",
+        "Find the first non-repeating character in a string.",
+        "Detect whether a linked list contains a cycle.",
+        "Find the second-largest distinct element in an array.",
+        "Rotate an array to the right by a given number of positions.",
+    ],
+    "C++": [
+        "Given a vector of integers, find the longest consecutive sequence.",
+        "Given a vector of intervals, merge all overlapping intervals.",
+        "Find the first non-repeating character in a string.",
+        "Implement a queue using two stacks.",
+        "Given a vector and a target, find all unique pairs that sum to the target.",
+        "Find the maximum sum of a contiguous subarray.",
+        "Group words into anagram groups using standard containers.",
+        "Given a matrix, rotate it 90 degrees clockwise.",
+        "Find the longest substring without repeating characters.",
+        "Determine whether a linked list contains a cycle.",
+    ],
+    "C#": [
+        "Given an integer array, find the longest consecutive sequence using C# collections.",
+        "Given a list of intervals, merge all overlapping intervals.",
+        "Find the first non-repeating character in a string using a dictionary.",
+        "Implement a queue using two stacks.",
+        "Given an array and a target, find all unique pairs that sum to the target.",
+        "Find the maximum sum of a contiguous subarray.",
+        "Group words into anagram groups using LINQ or collections.",
+        "Given a matrix, rotate it 90 degrees clockwise.",
+        "Find the longest substring without repeating characters.",
+        "Determine whether meeting time intervals overlap.",
     ],
 }
 
-APTITUDE_FALLBACKS = [
-    "A product costs ₹800 and is sold at a 15% profit. What is its selling price?",
-    "The ratio of two numbers is 3:5 and their sum is 64. What are the two numbers?",
-    "A train travels 240 km in 4 hours. What is its average speed in km/h?",
-    "Find the next number in the series: 2, 6, 12, 20, 30, ?",
-    "If 5 workers complete a task in 12 days at the same rate, how many days would 10 workers take?",
-    "A number is increased by 20% and then decreased by 20%. What is the net percentage change?",
-    "If the probability of an event is 0.25, what is the probability that the event does not occur?",
-    "A clock shows 3:00. What is the angle between the hour and minute hands?",
-    "If A can complete a job in 10 days and B in 15 days, how long will they take together?",
-    "Find the odd one out: 3, 5, 11, 14, 17, 23.",
-    "A bag contains 5 red and 3 blue balls. What is the probability of drawing a blue ball?",
-    "If 40% of a number is 72, what is the number?",
-]
+PROGRAMMING_LANGUAGES = ("Python", "Java", "JavaScript", "TypeScript", "C++", "C#", "C")
+
+
+def _resume_seed(resume_text):
+    digest = hashlib.sha256(
+        str(resume_text or "").encode("utf-8")
+    ).hexdigest()
+    return int(digest[:16], 16)
+
+
+def _programming_language(resume_text, skill):
+    facts = _resume_facts(resume_text)
+    detected = facts.get("skills", [])
+
+    # Use the primary skill only when it is explicitly present in the resume.
+    for language in PROGRAMMING_LANGUAGES:
+        if (
+            str(skill or "").strip().casefold() == language.casefold()
+            and any(str(item).casefold() == language.casefold() for item in detected)
+        ):
+            return language
+
+    # Otherwise select a supported programming language found in the resume.
+    for language in PROGRAMMING_LANGUAGES:
+        if any(str(item).casefold() == language.casefold() for item in detected):
+            return language
+
+    return "Python"
+
+
+def _personalized_programming_questions(resume_text, skill):
+    language = _programming_language(resume_text, skill)
+    tasks = list(PROGRAMMING_TASKS[language])
+    rng = random.Random(_resume_seed(resume_text) ^ 0x51A7)
+    rng.shuffle(tasks)
+
+    return [
+        f"Using {language}, {task[0].lower() + task[1:]}"
+        for task in tasks
+    ]
+
+
+def _personalized_aptitude_questions(resume_text):
+    rng = random.Random(_resume_seed(resume_text) ^ 0xA971)
+
+    # Generate distinct values and problem types deterministically per resume.
+    profit_cost = rng.randrange(400, 1601, 100)
+    profit_rate = rng.choice([10, 12, 15, 18, 20, 25])
+    ratio_a = rng.randint(2, 6)
+    ratio_b = rng.randint(7, 11)
+    ratio_total = (ratio_a + ratio_b) * rng.randint(5, 12)
+    speed = rng.choice([45, 50, 55, 60, 65, 72, 80])
+    hours = rng.choice([3, 4, 5, 6])
+    series_start = rng.randint(2, 8)
+    series_step = rng.randint(3, 7)
+    workers = rng.choice([4, 5, 6, 8])
+    days = rng.choice([10, 12, 15, 18])
+    percentage = rng.choice([15, 20, 25, 30])
+    base = rng.choice([120, 150, 180, 200, 240, 300])
+
+    candidates = [
+        f"A shop buys an item for ₹{profit_cost} and earns a {profit_rate}% profit. What is the selling price?",
+        f"Two numbers are in the ratio {ratio_a}:{ratio_b} and their sum is {ratio_total}. What are the two numbers?",
+        f"A vehicle travels at {speed} km/h for {hours} hours. How far does it travel?",
+        f"Find the next number in this sequence: {series_start}, {series_start + series_step}, {series_start + 2 * series_step}, {series_start + 3 * series_step}, ?",
+        f"{workers} workers finish a task in {days} days. At the same rate, how many days would twice as many workers need?",
+        f"A value of {base} increases by {percentage}% and then decreases by {percentage}%. What is the final value?",
+        f"A bag contains {rng.randint(3, 7)} red balls and {rng.randint(4, 9)} blue balls. What is the probability of drawing a blue ball?",
+        f"If {percentage}% of a number is {base}, what is the original number?",
+        f"A can complete a task in {rng.choice([6, 8, 10, 12])} days and B in {rng.choice([12, 15, 18, 20])} days. How long would they take working together?",
+        f"The average of {rng.randint(3, 5)} numbers is {base}. If one number is removed, how would you calculate the new average when the removed number is {base + rng.choice([10, 20, 30])}?",
+        f"A train of length {rng.choice([100, 120, 150, 180])} metres crosses a pole in {rng.choice([5, 6, 8, 10])} seconds. What is its speed in metres per second?",
+        f"A number is first multiplied by {rng.choice([2, 3, 4, 5])} and then increased by {rng.choice([6, 8, 10, 12])}. The result is {rng.choice([46, 58, 70, 82, 94])}. How would you find the original number?",
+    ]
+
+    rng.shuffle(candidates)
+    return candidates
+
 
 def _question_tokens(question):
     stop_words = {
@@ -197,7 +316,7 @@ def _unique(items, count, single_focus=False):
     return result
 
 def _fallback_plan(resume_text, skill):
-    """Build a 20-question fallback with balanced question categories."""
+    """Build a balanced, resume-personalized 20-question fallback."""
 
     def unique_exact(items, count):
         result = []
@@ -231,34 +350,22 @@ def _fallback_plan(resume_text, skill):
             technical + extra, TECHNICAL_QUESTION_COUNT
         )
 
-    programming = PROGRAMMING_FALLBACKS.get(
-        skill, PROGRAMMING_FALLBACKS["Python"]
-    )
-    aptitude = APTITUDE_FALLBACKS
+    programming = _personalized_programming_questions(resume_text, skill)[:PROGRAMMING_QUESTION_COUNT]
+    aptitude = _personalized_aptitude_questions(resume_text)[:APTITUDE_QUESTION_COUNT]
 
-    seed = int(
-        hashlib.sha256(
-            str(resume_text or "").encode("utf-8")
-        ).hexdigest()[:8],
-        16,
-    )
-
-    programming = (
-        programming[seed % len(programming):]
-        + programming[:seed % len(programming)]
-    )
-
-    aptitude_offset = (seed // 13) % len(aptitude)
-    aptitude = (
-        aptitude[aptitude_offset:]
-        + aptitude[:aptitude_offset]
-    )
-
-    return (
+    plan = (
         unique_exact(technical, TECHNICAL_QUESTION_COUNT)
         + unique_exact(programming, PROGRAMMING_QUESTION_COUNT)
         + unique_exact(aptitude, APTITUDE_QUESTION_COUNT)
     )
+
+    if len(plan) != QUESTION_COUNT:
+        raise ValueError(
+            f"Fallback generated {len(plan)} questions instead of {QUESTION_COUNT}."
+        )
+
+    return plan
+
 
 def _gemini_client():
     """Create a bounded Gemini client; never log secrets."""
@@ -460,9 +567,9 @@ Return only JSON: {{"question":"..."}}.
                 f"What is the main purpose of {facts['skills'][0] if facts['skills'] else skill} in application development?",
             ] + candidates
     elif section == "programming":
-        candidates = PROGRAMMING_FALLBACKS.get(skill, PROGRAMMING_FALLBACKS["Python"])
+        candidates = _personalized_programming_questions(resume_text, skill)
     else:
-        candidates = APTITUDE_FALLBACKS
+        candidates = _personalized_aptitude_questions(resume_text)
 
     for candidate in candidates:
         if candidate.strip().lower() not in asked:
@@ -499,11 +606,19 @@ TECHNICAL 1-12:
 - Never invent facts or imply the candidate used a technology in a particular project unless the resume says so.
 - Ask one clear, focused question per item. No multi-part questions.
 PROGRAMMING 13-16:
-- Four different moderate coding/problem-solving tasks suitable for the candidate's listed programming language.
-- Do not repeat common task types; make each problem meaningfully different.
+- Identify a programming language explicitly listed in this candidate's resume. Prefer the primary skill only if it is also present in the resume.
+- Generate exactly four moderate coding/problem-solving questions using that actual language.
+- Every programming question MUST begin with the exact prefix 'Using <Language>,' for example 'Using Java,' or 'Using Python,'.
+- Each question must use a different algorithmic problem type, data structure, or problem-solving approach.
+- Avoid generic repeated tasks such as palindrome checking, string reversal, and duplicate removal.
+- Use candidate-relevant concepts where supported by the resume, without inventing project details.
+- Do not use Python by default when another programming language is listed.
 APTITUDE 17-20:
-- Four different moderate logical/numerical reasoning questions.
-- Use distinct topics and values.
+- Generate exactly four moderate numerical/logical reasoning questions.
+- Use four different topics, such as ratios, probability, work-rate, sequences, percentages, averages, or speed and distance.
+- Create fresh scenarios and numerical values for this candidate instead of reusing a fixed question bank.
+- Make aptitude questions independent of the candidate's programming language and technical skills.
+- Ensure all numerical questions are logically consistent and have a valid answer.
 GLOBAL:
 - Questions must be specific and not paraphrases of each other.
 - Return only valid JSON. Do not include answers, explanations, markdown or comments.
@@ -526,11 +641,34 @@ GLOBAL:
         technical = _unique(data.get("technical", []), TECHNICAL_QUESTION_COUNT, single_focus=True)
         programming = _unique(data.get("programming", []), PROGRAMMING_QUESTION_COUNT)
         aptitude = _unique(data.get("aptitude", []), APTITUDE_QUESTION_COUNT)
-        if len(technical) == 12 and len(programming) == 4 and len(aptitude) == 4:
-            plan = technical + programming + aptitude
+        plan = technical + programming + aptitude
+        expected_language = _programming_language(resume_text, skill)
+
+        normalized_questions = [
+            re.sub(r"\s+", " ", question).strip().casefold()
+            for question in plan
+        ]
+        required_prefix = f"Using {expected_language},".casefold()
+        programming_language_valid = all(
+            question.strip().casefold().startswith(required_prefix)
+            for question in programming
+        )
+        globally_unique = len(set(normalized_questions)) == QUESTION_COUNT
+
+        if (
+            len(technical) == TECHNICAL_QUESTION_COUNT
+            and len(programming) == PROGRAMMING_QUESTION_COUNT
+            and len(aptitude) == APTITUDE_QUESTION_COUNT
+            and programming_language_valid
+            and globally_unique
+        ):
             print("Gemini generated a candidate-specific 20-question interview plan.")
             return plan
-        print("WARNING: Gemini returned an incomplete/invalid question plan; using resume-grounded fallback.")
+
+        print(
+            "WARNING: Gemini returned an incomplete, duplicated, or "
+            "wrong-language question plan; using personalized fallback."
+        )
     except Exception as exc:
         print(f"WARNING: Resume question generation failed ({type(exc).__name__}); using resume-grounded fallback.")
     return _fallback_plan(resume_text, skill)
