@@ -1869,7 +1869,7 @@ SCORING RUBRIC (integer 0-10):
 9-10: accurate, complete, well-reasoned answer; include an example or complexity only when relevant
 
 EVALUATION RULES:
-- Judge semantic meaning. Accept equivalent wording, valid alternative methods, and concise answers.
+- Judge semantic meaning fairly. Accept equivalent wording, valid alternative methods, and concise but correct answers. Do not penalize a candidate for omitting optional examples or extra explanation when the essential answer is accurate and complete for the question's scope.
 - Do not require the candidate to repeat words from the question.
 - For math/aptitude questions, independently solve the problem. Check the candidate's final result and shown steps; a correct concise answer can earn high marks.
 - For programming/algorithm questions, check whether the proposed approach actually solves the task, including relevant edge cases and time/space complexity when asked or useful. Do not award credit for merely mentioning code keywords.

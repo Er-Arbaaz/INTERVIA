@@ -2064,21 +2064,14 @@ def get_interview_results(
 
 
     results = (
-
         db.query(Interview)
-
         .filter(
-
             Interview.candidate_id == candidate_id,
-
             Interview.session_id == session_id
-
         )
-
+        .order_by(Interview.id.asc())
         .all()
-
     )
-
 
 
     # --------------------------------------------------------
@@ -2308,7 +2301,7 @@ def get_interview_analytics(
             Interview.session_id == session_id
 
         )
-
+        .order_by(Interview.id.asc())
         .all()
 
     )

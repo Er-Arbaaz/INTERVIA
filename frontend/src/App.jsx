@@ -920,8 +920,35 @@ function App() {
       window.speechSynthesis.cancel();
     }
 
-    localStorage.removeItem("authUser");
+        localStorage.removeItem("authUser");
+    localStorage.removeItem("candidateId");
+    localStorage.removeItem("candidateName");
+    localStorage.removeItem("candidateSkill");
+    localStorage.removeItem("candidateType");
+    localStorage.removeItem("sessionId");
+
     setAuthUser(null);
+    setName("");
+    setSkill("");
+    setCandidateId("");
+    setCandidateType("technical");
+
+    setResumeFile(null);
+    setResumeUploaded(false);
+    setResumeUploading(false);
+    setResumeName("");
+
+    setQuestions([]);
+    setCurrentQuestion(0);
+    setAnswer("");
+    setResults([]);
+    setSelectedResult(0);
+    setSessionId("");
+
+    setInterviewStarted(false);
+    setInterviewCompleted(false);
+    setTimeLeft(TOTAL_INTERVIEW_TIME_SECONDS);
+
     setMessage("");
     setPage("home");
   };
@@ -1176,6 +1203,11 @@ function App() {
 
   const startInterview = async () => {
     setMessage("");
+        if (!resumeUploaded) {
+      setMessage("Resume upload and analysis are required before starting the interview.");
+      setPage("home");
+      return;
+    }
 
     const activeCandidateId =
       candidateId ||
@@ -1579,12 +1611,12 @@ function App() {
                 <h2>{resumeUploaded ? "Resume Connected" : "Personalize Your Interview"}</h2>
               </div>
               <span className={`status-pill ${resumeUploaded ? "success" : "neutral"}`}>
-                {resumeUploaded ? "● ANALYZED" : "OPTIONAL"}
+                {resumeUploaded ? "● ANALYZED" : "REQUIRED"}
               </span>
             </div>
 
             <p className="card-desc">
-              Upload your resume to extract skills, project architecture, and work history.
+              Upload and analyze your resume to unlock your personalized interview.
               INTERVIA will tailor technical questions specifically to your background.
             </p>
 
@@ -1673,7 +1705,7 @@ function App() {
               type="button"
               className="iv-primary-button start-interview-btn"
               onClick={startInterview}
-              disabled={loading}
+              disabled={loading || !resumeUploaded}
             >
               {loading ? "Initializing Interview Environment..." : "Begin Interview Now →"}
             </button>
