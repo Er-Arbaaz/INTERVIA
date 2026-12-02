@@ -643,67 +643,59 @@ def get_aptitude_question(
 
     return None
 
-
-
-
-
 def build_resume_question_plan(
     resume_text: str,
     skill: str
 ):
-    """Build the complete 20-question resume-based interview plan once."""
-    generated = generate_resume_questions(resume_text, skill) or []
-    cleaned, seen = [], set()
+    """Build and validate one complete resume-specific interview plan."""
+
+    generated = generate_resume_questions(resume_text, skill)
+
+    if not isinstance(generated, (list, tuple)):
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to generate a resume-based interview. Please try again."
+        )
+
+    cleaned = []
+    seen = set()
 
     for question in generated:
+        if not isinstance(question, str):
+            raise HTTPException(
+                status_code=503,
+                detail="Resume question generation returned an invalid question."
+            )
+
+        question = question.strip()
+
         if not question:
-            continue
-        question = str(question).strip()
-        if not question:
-            continue
-        key = question.lower()
+            raise HTTPException(
+                status_code=503,
+                detail="Resume question generation returned an empty question."
+            )
+
+        key = " ".join(question.lower().split())
+
         if key in seen:
-            continue
+            raise HTTPException(
+                status_code=503,
+                detail="Resume question generation returned duplicate questions."
+            )
+
         seen.add(key)
         cleaned.append(question)
-        if len(cleaned) >= TOTAL_QUESTIONS:
-            break
 
-    if len(cleaned) < TECHNICAL_QUESTION_COUNT:
-        for difficulty in ("easier", "same", "harder"):
-            for question in adaptive_questions.get(skill, {}).get(difficulty, []):
-                key = question.strip().lower()
-                if key in seen:
-                    continue
-                seen.add(key)
-                cleaned.append(question)
-                if len(cleaned) >= TECHNICAL_QUESTION_COUNT:
-                    break
-            if len(cleaned) >= TECHNICAL_QUESTION_COUNT:
-                break
+    if len(cleaned) != TOTAL_QUESTIONS:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Unable to generate all 20 resume-based questions. "
+                "Please try again."
+            )
+        )
 
-    if len(cleaned) < TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT:
-        for question in programming_questions.get(skill, []):
-            key = question.strip().lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            cleaned.append(question)
-            if len(cleaned) >= TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT:
-                break
-
-    if len(cleaned) < TOTAL_QUESTIONS:
-        for question in aptitude_questions:
-            key = question.strip().lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            cleaned.append(question)
-            if len(cleaned) >= TOTAL_QUESTIONS:
-                break
-
-    return cleaned[:TOTAL_QUESTIONS]
-
+    return cleaned
 
 def get_saved_question_at_position(plan, position: int):
     """Return a question from the saved session plan without regeneration."""
@@ -1028,35 +1020,14 @@ def start_interview(
     else:
 
         interview_type = "standard"
-
-
-
-        if resume and resume.extracted_text:
-
+        if resume and resume.extracted_text.strip():
             generated_questions = build_resume_question_plan(
-
                 resume.extracted_text,
-
                 matched_skill
-
             )
-
-
-
-            if generated_questions:
-
-                interview_type = "resume_based"
-
-            else:
-
-                generated_questions = []
-
+            interview_type = "resume_based"
         else:
-
             generated_questions = []
-
-
-
         # Standard interview starts with an easier technical question.
 
         if interview_type == "standard":
@@ -1739,59 +1710,31 @@ def submit_answer(
             )
             next_question_category = "aptitude"
 
+
         elif session.interview_type == "resume_based":
-            # Generate a fresh next question using the actual resume, latest answer,
-            # evaluation score/difficulty and previous interview turns.
-            resume_record = (
-                db.query(Resume)
-                .filter(Resume.candidate_id == candidate_id)
-                .first()
-            )
-            resume_context = (getattr(resume_record, "extracted_text", "") or "")
-            history_for_next = list(interview_history) + [{
-                "question": cleaned_question,
-                "answer": cleaned_answer,
-                "score": score,
-                "feedback": feedback,
-            }]
+            # Resume-based interviews use their validated, session-specific plan.
+            # Do not regenerate or overwrite questions during answer submission.
+
             if new_answer_count < TECHNICAL_QUESTION_COUNT:
                 next_question_category = "technical"
-            elif new_answer_count < TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT:
+            elif new_answer_count < (
+                TECHNICAL_QUESTION_COUNT + PROGRAMMING_QUESTION_COUNT
+            ):
                 next_question_category = "programming"
             else:
                 next_question_category = "aptitude"
 
-            try:
-                next_question = generate_adaptive_question(
-                    resume_text=resume_context,
-                    skill=session.skill,
-                    history=history_for_next,
-                    section=next_question_category,
-                    difficulty=difficulty,
-                    asked_questions=answered_questions,
-                )
-            except Exception as exc:
-                print(
-                    f"WARNING: Adaptive question generation failed "
-                    f"({type(exc).__name__}); using saved question."
-                )
-                next_question = None
+            next_question = get_saved_question_at_position(
+                session.question_plan,
+                new_answer_count,
+            )
 
-            if not next_question or not str(next_question).strip():
-                next_question = get_saved_question_at_position(
-                    session.question_plan,
-                    new_answer_count,
+            if not next_question:
+                raise ValueError(
+                    f"Missing resume-based question at position "
+                    f"{new_answer_count + 1} for session {session.id}."
                 )
 
-            if next_question:
-                next_question = str(next_question).strip()
-            # Persist the generated question in this session's JSON plan so
-            # results/history remain consistent and a retry cannot change it.
-            plan = list(session.question_plan or [])
-            while len(plan) <= new_answer_count:
-                plan.append("")
-            plan[new_answer_count] = next_question
-            session.question_plan = plan
 
         elif session.interview_type == "standard":
             if new_answer_count < TECHNICAL_QUESTION_COUNT:

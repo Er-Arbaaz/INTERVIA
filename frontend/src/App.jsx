@@ -57,10 +57,11 @@ function AuthView({ onLoginSuccess }) {
             });
 
       const user = {
-        id: response.data?.id,
-        name: response.data?.name,
-        email: response.data?.email,
-      };
+  id: response.data?.id,
+  candidate_id: response.data?.candidate_id,
+  name: response.data?.name,
+  email: response.data?.email,
+};
 
       localStorage.setItem("authUser", JSON.stringify(user));
       onLoginSuccess(user);
@@ -835,69 +836,55 @@ function App() {
   ======================================================= */
 
   const handleLoginSuccess = async (user) => {
-    setAuthUser(user);
-    if (user?.name) setName(user.name);
-    setMessage("");
+  setAuthUser(user);
 
-    const savedCandidateId = user?.id
-      ? localStorage.getItem(`candidateId_${user.id}`) || ""
-      : "";
+  if (user?.name) {
+    setName(user.name);
+  }
 
-    const legacyCandidateId = localStorage.getItem("candidateId") || "";
-    const legacyCandidateName = localStorage.getItem("candidateName") || "";
+  setMessage("");
 
-    let resolvedCandidateId = savedCandidateId;
+  // Candidate ID must come from the backend database.
+  const resolvedCandidateId = user?.candidate_id;
 
-    if (
-      !resolvedCandidateId &&
-      user?.name &&
-      legacyCandidateName.trim().toLowerCase() === user.name.trim().toLowerCase() &&
-      legacyCandidateId
-    ) {
-      resolvedCandidateId = legacyCandidateId;
-    }
+  if (!user?.id || !resolvedCandidateId) {
+    setCandidateId("");
+    setMessage(
+      "Unable to retrieve your permanent Candidate ID. Please try logging in again."
+    );
+    return;
+  }
 
-    if (!resolvedCandidateId && user?.name) {
-      try {
-        const candidateResponse = await axios.post(`${API}/candidate`, {
-          name: user.name.trim(),
-          skill: candidateType === "non_technical" ? "general" : "auto",
-          candidate_type: candidateType || "technical",
-        });
+  // Save the permanent User-to-Candidate mapping locally.
+  localStorage.setItem(
+    `candidateId_${user.id}`,
+    String(resolvedCandidateId)
+  );
 
-        resolvedCandidateId =
-          candidateResponse.data?.candidate_id ||
-          candidateResponse.data?.id ||
-          candidateResponse.data?.candidateId ||
-          "";
-      } catch (error) {
-        console.error("Automatic candidate creation failed:", error);
-        setCandidateId("");
-        setMessage("Unable to initialize candidate profile. Please try logging in again.");
-        return;
-      }
-    }
+  localStorage.setItem(
+    "candidateId",
+    String(resolvedCandidateId)
+  );
 
-    if (user?.id && resolvedCandidateId) {
-      localStorage.setItem(`candidateId_${user.id}`, String(resolvedCandidateId));
-    }
+  localStorage.setItem("candidateName", user.name || "");
+  localStorage.setItem("candidateSkill", "auto");
+  localStorage.setItem("candidateType", "technical");
 
-    if (resolvedCandidateId) {
-      localStorage.setItem("candidateId", String(resolvedCandidateId));
-      setCandidateId(String(resolvedCandidateId));
-    } else {
-      localStorage.removeItem("candidateId");
-      setCandidateId("");
-    }
+  setCandidateId(String(resolvedCandidateId));
+  setSkill("auto");
+  setCandidateType("technical");
 
-    setSessionId("");
-    localStorage.removeItem("sessionId");
-    interviewCompletedRef.current = false;
-    setInterviewCompleted(false);
-    suppressRecognitionAutoSubmitRef.current = false;
-    isSubmittingRef.current = false;
-    setPage("home");
-  };
+  setSessionId("");
+  localStorage.removeItem("sessionId");
+
+  interviewCompletedRef.current = false;
+  setInterviewCompleted(false);
+
+  suppressRecognitionAutoSubmitRef.current = false;
+  isSubmittingRef.current = false;
+
+  setPage("home");
+};
 
   /* =======================================================
      LOGOUT
