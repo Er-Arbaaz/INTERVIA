@@ -1080,17 +1080,17 @@ def _gemini_client():
     retries = max(1, min(retries, 2))
 
     return genai.Client(
-        api_key=GEMINI_API_KEY,
-        http_options=types.HttpOptions(
-            timeout=timeout_ms,
-            retry_options=types.HttpRetryOptions(
-                attempts=retries,
-                initial_delay=0.3,
-                max_delay=1.5,
-                jitter=0.1,
-            ),
+    api_key=GEMINI_API_KEY,
+    http_options=types.HttpOptions(
+        timeout=90000,
+        retry_options=types.HttpRetryOptions(
+            attempts=5,
+            initial_delay=1.0,
+            max_delay=10.0,
+            jitter=1.0,
         ),
-    )
+    ),
+)
 
 
 def _extract_json(response_text):
